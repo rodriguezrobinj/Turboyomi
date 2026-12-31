@@ -18,7 +18,7 @@ object TestLibrary {
             Manga.create().copy(url = "/m/$n", title = "Manga HTTP $n", source = source.id),
         )
         val chapters = source.getMangaUpdate(manga.toSManga(), emptyList(), fetchDetails = false, fetchChapters = true)
-            .chapters
+            .chapters()
         graph.syncChaptersWithSource.await(chapters, manga, source)
         return manga to graph.getChaptersByMangaId.await(manga.id).sortedBy { it.chapterNumber }
     }
@@ -33,7 +33,7 @@ object TestLibrary {
             Manga.create().copy(url = "/u/$n", title = "Manga José $n", source = sourceId),
         )
         if (sourceId == TestSources.updatable.id) {
-            val chapters = TestSources.updatable.getMangaUpdate(manga.toSManga(), emptyList(), false, true).chapters
+            val chapters = TestSources.updatable.getMangaUpdate(manga.toSManga(), emptyList(), false, true).chapters()
             graph.syncChaptersWithSource.await(chapters, manga, TestSources.updatable)
         }
         graph.updateManga.awaitUpdateFavorite(manga.id, true)

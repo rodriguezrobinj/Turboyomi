@@ -15,6 +15,8 @@ import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -77,6 +79,22 @@ class AppUpdaterTest {
             delay(50)
         }
         error("Condition not met in 10 s; state: ${updater.state.value}")
+    }
+
+    @Test
+    fun `a manual check distinguishes an incomplete release from being up to date`(): Unit = runBlocking {
+        val messages = CopyOnWriteArrayList<String>()
+        val collector = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            AppMessages.messages.collect { messages += it.text }
+        }
+        try {
+            server.enqueue(MockResponse().setBody("""{"tag_name":"v9.0.0","html_url":"p","assets":[]}"""))
+            updater.check(manual = true)
+            waitFor { messages.isNotEmpty() }
+            messages.single() shouldBe graph.context.stringResource(MR.strings.desktop_incomplete_release)
+        } finally {
+            collector.cancel()
+        }
     }
 
     @Test

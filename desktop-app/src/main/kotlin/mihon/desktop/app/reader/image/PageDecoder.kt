@@ -76,7 +76,9 @@ object PageDecoder {
                 val degrees = wideRotation(it.width, it.height, options.rotateWide, options.rotateInvert)
                 if (degrees != 0) it.replacedBy(turned(it, degrees)) else it
             }
-        val ranges = tileRanges(full.height)
+        val width = full.width
+        val height = full.height
+        val ranges = tileRanges(height)
         val tiles = if (ranges.size == 1) {
             listOf(full)
         } else {
@@ -85,7 +87,7 @@ object PageDecoder {
                 Bitmap().also { full.extractSubset(it, IRect.makeLTRB(0, rows.first, full.width, rows.last + 1)) }
             }.also { full.close() }
         }
-        return DecodedPage.Still(full.width, full.height, tiles.map { it.asComposeImageBitmap() })
+        return DecodedPage.Still(width, height, tiles.map { it.asComposeImageBitmap() })
     }
 
     private fun Bitmap.replacedBy(next: Bitmap): Bitmap = next.also { if (it !== this) close() }

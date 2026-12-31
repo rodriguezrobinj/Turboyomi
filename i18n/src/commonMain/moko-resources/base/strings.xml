@@ -1207,4 +1207,16 @@
     <string name="desktop_local_drop_added">Added to the local source: %1$s</string>
     <string name="desktop_local_drop_unsupported">Not added: %1$s. Drop folders or chapter files (zip, cbz, rar, cbr, 7z, cb7, tar, cbt, epub) from outside the local source.</string>
     <string name="desktop_local_drop_failed">Couldn\'t copy to the local source: %1$s</string>
+    <!-- Desktop reader, updates and library -->
+    <string name="desktop_save_full">Save full page</string>
+    <string name="desktop_copy_full">Copy full page</string>
+    <string name="desktop_missing_page">The page file is no longer available. Reload the page.</string>
+    <string name="desktop_invalid_page">This image is damaged or its format is unsupported.</string>
+    <string name="desktop_save_failed">Could not save the page. Check the destination and available space.</string>
+    <string name="desktop_copy_failed">Could not copy the page. Check the clipboard and try again.</string>
+    <string name="desktop_incomplete_release">This release is missing the installer or checksums. Try again later.</string>
+    <string name="desktop_edit_failed">Could not save the manga details. Check the data folder.</string>
+    <string name="desktop_waiting_extension">Waiting for extension</string>
+    <string name="desktop_previous_theme">Previous theme</string>
+    <string name="desktop_next_theme">Next theme</string>
 </resources>

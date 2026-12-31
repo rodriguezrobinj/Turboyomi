@@ -90,7 +90,11 @@ class AppUpdater(
             }
             return
         }
-        if (release == null) logcat(LogPriority.WARN) { "The latest release has no MSI or SHA256SUMS" }
+        if (release == null) {
+            logcat(LogPriority.WARN) { "The latest release has no MSI or SHA256SUMS" }
+            if (manual) AppMessages.show(context.stringResource(MR.strings.desktop_incomplete_release))
+            return
+        }
         if (manual) AppMessages.show(context.stringResource(MR.strings.update_check_no_new_updates))
     }
 

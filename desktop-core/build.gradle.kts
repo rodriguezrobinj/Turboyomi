@@ -39,6 +39,8 @@ dependencies {
 
 // Platform.start boots Koin and AndroidCompat's global config: once per JVM
 tasks.test {
+    // Keep process-global platform state isolated while overlapping JVM startup on multicore hosts.
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
     forkEvery = 1
     // The real embedded browser is downloaded and started only by cefTest
     useJUnitPlatform { excludeTags("cef") }

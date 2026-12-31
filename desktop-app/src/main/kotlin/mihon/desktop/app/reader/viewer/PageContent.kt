@@ -35,11 +35,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +57,7 @@ import mihon.desktop.app.reader.image.DecodeOptions
 import mihon.desktop.app.reader.image.DecodedPage
 import mihon.desktop.app.reader.image.DecodedPageCache
 import mihon.desktop.app.reader.image.PageDecoder
+import mihon.desktop.app.reader.image.UnreadableImageException
 import mihon.desktop.app.reader.image.pageKey
 import net.engawapg.lib.zoomable.MouseWheelZoom
 import net.engawapg.lib.zoomable.rememberZoomState
@@ -84,8 +87,16 @@ fun PageContent(
     onZoomer: (PageZoomer?) -> Unit = {},
     half: Half? = null,
 ) {
-    val saveLabel = stringResource(MR.strings.action_save)
-    val copyLabel = stringResource(MR.strings.action_copy_to_clipboard)
+    val saveLabel = stringResource(if (half == null) MR.strings.action_save else MR.strings.desktop_save_full)
+    val copyLabel = stringResource(
+        if (half == null) MR.strings.action_copy_to_clipboard else MR.strings.desktop_copy_full,
+    )
+    val actions = {
+        listOf(
+            ContextMenuItem(saveLabel) { onSave(page) },
+            ContextMenuItem(copyLabel) { onCopy(page) },
+        )
+    }
     val status by page.statusFlow.collectAsStateWithLifecycle()
     LaunchedEffect(page) { page.chapter.pageLoader?.loadPage(page) }
 
@@ -122,11 +133,18 @@ fun PageContent(
             .testTag(if (result?.isSuccess == true) "page ${page.number} ready" else "page ${page.number}"),
     ) {
         when {
-            status is Page.State.Error || result?.isFailure == true -> PageError(page, onRetry, tapModifier)
+            status is Page.State.Error || result?.isFailure == true -> PageError(
+                page,
+                (status as? Page.State.Error)?.error ?: result?.exceptionOrNull(),
+                onRetry,
+                tapModifier,
+            )
             result == null -> PageLoading(page, tapModifier)
             // One half of a wide page split in two (spec 8c): drawn as it is, without zoom
             half != null && result.getOrThrow() is DecodedPage.Still ->
-                HalfPageImage(result.getOrThrow() as DecodedPage.Still, half, tapModifier.fillMaxSize())
+                ContextMenuArea(items = actions) {
+                    HalfPageImage(result.getOrThrow() as DecodedPage.Still, half, tapModifier.fillMaxSize())
+                }
             else -> {
                 // A new zoom state each time the page becomes current: the zoom starts over (spec 2a §4)
                 val zoomState = key(page, isCurrent) { rememberZoomState(maxScale = MAX_ZOOM) }
@@ -157,14 +175,7 @@ fun PageContent(
                     tapModifier.fillMaxWidth()
                 }
                 // Right click (spec 2a §4): save the page as it came, or copy it as an image
-                ContextMenuArea(
-                    items = {
-                        listOf(
-                            ContextMenuItem(saveLabel) { onSave(page) },
-                            ContextMenuItem(copyLabel) { onCopy(page) },
-                        )
-                    },
-                ) {
+                ContextMenuArea(items = actions) {
                     DecodedPageImage(
                         result.getOrThrow(),
                         if (zoom) scale.contentScale else ContentScale.FillWidth,
@@ -191,13 +202,20 @@ private fun PageLoading(page: ReaderPage, modifier: Modifier) {
 }
 
 @Composable
-private fun PageError(page: ReaderPage, onRetry: (ReaderPage) -> Unit, modifier: Modifier) {
+private fun PageError(page: ReaderPage, cause: Throwable?, onRetry: (ReaderPage) -> Unit, modifier: Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(MR.strings.decode_image_error), style = MaterialTheme.typography.bodyLarge)
+        val context = LocalContext.current
+        val message = when (cause) {
+            is java.io.FileNotFoundException -> stringResource(MR.strings.desktop_missing_page)
+            is UnreadableImageException -> stringResource(MR.strings.desktop_invalid_page)
+            null -> stringResource(MR.strings.decode_image_error)
+            else -> with(context) { cause.formattedMessage }
+        }
+        Text(message, style = MaterialTheme.typography.bodyLarge)
         Button(onClick = { onRetry(page) }) { Text(stringResource(MR.strings.action_retry)) }
     }
 }

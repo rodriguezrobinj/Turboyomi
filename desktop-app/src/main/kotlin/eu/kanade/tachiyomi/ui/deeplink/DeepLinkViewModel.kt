@@ -10,9 +10,9 @@ import dev.zacsweers.metro.AssistedInject
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
+import eu.kanade.tachiyomi.source.ResolvableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.online.ResolvableSource
 import eu.kanade.tachiyomi.source.online.UriType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +26,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import eu.kanade.tachiyomi.source.online.ResolvableSource as LegacyResolvableSource
 
 @AssistedInject
 class DeepLinkViewModel(
@@ -48,16 +49,31 @@ class DeepLinkViewModel(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            val source = sourceManager.getAll()
-                .filterIsInstance<ResolvableSource>()
-                .firstOrNull { it.getUriType(query) != UriType.Unknown }
+            val sources = sourceManager.getAll()
 
-            val manga = source?.getManga(query)?.let {
-                networkToLocalManga(it.toDomainManga(source.id))
+            val v17Source = sources.firstOrNull { it is ResolvableSource && it.isResolvable(query) }
+            if (v17Source != null) {
+                val resource = runCatching { (v17Source as ResolvableSource).resolve(query) }.getOrNull()
+                if (resource is ResolvableSource.Resource.Manga) {
+                    val manga = networkToLocalManga(resource.manga.toDomainManga(v17Source.id))
+                    val chapter = resource.chapter?.let { getChapterFromSChapter(it, manga, v17Source) }
+                    state.update { State.Result(manga, chapter?.id) }
+                    return@launch
+                }
             }
 
-            val chapter = if (source?.getUriType(query) == UriType.Chapter && manga != null) {
-                source.getChapter(query)?.let { getChapterFromSChapter(it, manga, source) }
+            @Suppress("DEPRECATION")
+            val legacySource = sources
+                .filterIsInstance<LegacyResolvableSource>()
+                .firstOrNull { it.getUriType(query) != UriType.Unknown }
+
+            val manga = legacySource?.getManga(query)?.let {
+                networkToLocalManga(it.toDomainManga(legacySource.id))
+            }
+
+            @Suppress("DEPRECATION")
+            val chapter = if (legacySource?.getUriType(query) == UriType.Chapter && manga != null) {
+                legacySource.getChapter(query)?.let { getChapterFromSChapter(it, manga, legacySource) }
             } else {
                 null
             }
@@ -66,11 +82,7 @@ class DeepLinkViewModel(
                 if (manga == null) {
                     State.NoResults
                 } else {
-                    if (chapter == null) {
-                        State.Result(manga)
-                    } else {
-                        State.Result(manga, chapter.id)
-                    }
+                    State.Result(manga, chapter?.id)
                 }
             }
         }

@@ -27,6 +27,8 @@ class DownloadQueueViewModel(private val downloadManager: DownloadManager) : Vie
         .map { queue -> queue.groupBy { it.source }.toList() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val waitingForExtension = downloadManager.waitingForExtension
+
     val isDownloaderRunning: StateFlow<Boolean> = downloadManager.isDownloaderRunning
 
     fun startDownloads() = downloadManager.startDownloads()

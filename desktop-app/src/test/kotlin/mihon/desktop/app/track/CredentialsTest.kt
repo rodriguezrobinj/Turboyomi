@@ -17,6 +17,7 @@ import mihon.desktop.app.testing.startTestApp
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
 import java.io.File
+import java.io.FileNotFoundException
 import kotlin.io.path.createTempDirectory
 import kotlin.time.Duration.Companion.seconds
 
@@ -24,7 +25,17 @@ class CredentialsTest {
     private val graph: TestAppGraph = startTestApp()
     private val key = Preference.privateKey("pref_mangasync_password_3")
 
-    private fun settingsFiles() = graph.appDirs.data.toFile().walk().filter { it.isFile }.map { it.readText() }.toList()
+    // While the store replaces a file, Windows refuses to open it for a moment: read them all again then
+    private fun settingsFiles(): List<String> {
+        repeat(50) {
+            try {
+                return graph.appDirs.data.toFile().walk().filter { it.isFile }.map { it.readText() }.toList()
+            } catch (_: FileNotFoundException) {
+                Thread.sleep(50)
+            }
+        }
+        error("The settings files stay locked")
+    }
 
     @Test
     fun `a sealed preference keeps the value encrypted on disk and gives it back in clear`() {

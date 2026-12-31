@@ -14,6 +14,8 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVER_KEY
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
 import okhttp3.CacheControl
 import okhttp3.Call
@@ -21,10 +23,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
-import okio.Source
-import okio.buffer
-import okio.sink
-import okio.source
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
@@ -47,6 +45,7 @@ class MangaCoverFetcher(
     private val url: String?,
     private val isLibraryManga: Boolean,
     private val options: Options,
+    private val coverCache: CoverCache,
     private val coverFileLazy: Lazy<File?>,
     private val customCoverFileLazy: Lazy<File>,
     private val diskCacheKeyLazy: Lazy<String>,
@@ -99,17 +98,20 @@ class MangaCoverFetcher(
         } else {
             null
         }
-        if (libraryCoverCacheFile?.exists() == true && options.diskCachePolicy.readEnabled) {
+        if (libraryCoverCacheFile != null && options.diskCachePolicy.readEnabled &&
+            coverCache.isUsable(libraryCoverCacheFile)
+        ) {
             return fileLoader(libraryCoverCacheFile)
         }
 
         var snapshot = readFromDiskCache()
         try {
-            // Fetch from disk cache
+            // Fetch from disk cache (never blocks on the network semaphore)
             if (snapshot != null) {
                 val snapshotCoverCache = moveSnapshotToCoverCache(snapshot, libraryCoverCacheFile)
                 if (snapshotCoverCache != null) {
-                    // Read from cover cache after added to library
+                    // Snapshot was closed inside moveSnapshotToCoverCache before removing it from Coil's DiskCache
+                    snapshot = null
                     return fileLoader(snapshotCoverCache)
                 }
 
@@ -121,35 +123,56 @@ class MangaCoverFetcher(
                 )
             }
 
-            // Fetch from network
-            val response = executeNetworkRequest()
-            val responseBody = checkNotNull(response.body) { "Null response source" }
-            try {
-                // Read from cover cache after library manga cover updated
-                val responseCoverCache = writeResponseToCoverCache(response, libraryCoverCacheFile)
-                if (responseCoverCache != null) {
-                    return fileLoader(responseCoverCache)
+            // desktop: bound concurrent network downloads without starving local disk reads
+            return networkSemaphore.withPermit {
+                // Re-check caches in case another request populated them while waiting for a network slot
+                if (libraryCoverCacheFile != null && options.diskCachePolicy.readEnabled &&
+                    coverCache.isUsable(libraryCoverCacheFile)
+                ) {
+                    return@withPermit fileLoader(libraryCoverCacheFile)
                 }
-
-                // Read from disk cache
-                snapshot = writeToDiskCache(response)
-                if (snapshot != null) {
-                    return SourceFetchResult(
-                        source = snapshot.toImageSource(),
+                readFromDiskCache()?.let { cached ->
+                    val moved = moveSnapshotToCoverCache(cached, libraryCoverCacheFile)
+                    if (moved != null) return@withPermit fileLoader(moved)
+                    return@withPermit SourceFetchResult(
+                        source = cached.toImageSource(),
                         mimeType = "image/*",
-                        dataSource = DataSource.NETWORK,
+                        dataSource = DataSource.DISK,
                     )
                 }
 
-                // Read from response if cache is unused or unusable
-                return SourceFetchResult(
-                    source = ImageSource(source = responseBody.source(), fileSystem = FileSystem.SYSTEM),
-                    mimeType = "image/*",
-                    dataSource = if (response.cacheResponse != null) DataSource.DISK else DataSource.NETWORK,
-                )
-            } catch (e: Exception) {
-                responseBody.close()
-                throw e
+                // Fetch from network
+                val response = executeNetworkRequest()
+                val responseBody = checkNotNull(response.body) { "Null response source" }
+                try {
+                    // Read from cover cache after library manga cover updated
+                    val responseCoverCache = writeResponseToCoverCache(response, libraryCoverCacheFile)
+                    if (responseCoverCache != null) {
+                        response.close()
+                        return@withPermit fileLoader(responseCoverCache)
+                    }
+
+                    // Read from disk cache
+                    val writtenSnapshot = writeToDiskCache(response)
+                    if (writtenSnapshot != null) {
+                        response.close()
+                        return@withPermit SourceFetchResult(
+                            source = writtenSnapshot.toImageSource(),
+                            mimeType = "image/*",
+                            dataSource = DataSource.NETWORK,
+                        )
+                    }
+
+                    // Read from response if cache is unused or unusable
+                    SourceFetchResult(
+                        source = ImageSource(source = responseBody.source(), fileSystem = FileSystem.SYSTEM),
+                        mimeType = "image/*",
+                        dataSource = if (response.cacheResponse != null) DataSource.DISK else DataSource.NETWORK,
+                    )
+                } catch (e: Exception) {
+                    responseBody.close()
+                    throw e
+                }
             }
         } catch (e: Exception) {
             snapshot?.close()
@@ -197,8 +220,10 @@ class MangaCoverFetcher(
         return try {
             imageLoader.diskCache?.run {
                 fileSystem.source(snapshot.data).use { input ->
-                    writeSourceToCoverCache(input, cacheFile)
+                    coverCache.writeCover(cacheFile, input)
                 }
+                // Close snapshot BEFORE remove so Windows doesn't hold a file handle on the deleted cache entry
+                snapshot.close()
                 remove(diskCacheKey)
             }
             cacheFile.takeIf { it.exists() }
@@ -212,7 +237,7 @@ class MangaCoverFetcher(
         if (cacheFile == null || !options.diskCachePolicy.writeEnabled) return null
         return try {
             response.peekBody(Long.MAX_VALUE).source().use { input ->
-                writeSourceToCoverCache(input, cacheFile)
+                coverCache.writeCover(cacheFile, input)
             }
             cacheFile.takeIf { it.exists() }
         } catch (e: Exception) {
@@ -221,22 +246,17 @@ class MangaCoverFetcher(
         }
     }
 
-    private fun writeSourceToCoverCache(input: Source, cacheFile: File) {
-        cacheFile.parentFile?.mkdirs()
-        cacheFile.delete()
-        try {
-            cacheFile.sink().buffer().use { output ->
-                output.writeAll(input)
-            }
-        } catch (e: Exception) {
-            cacheFile.delete()
-            throw e
-        }
-    }
-
     private fun readFromDiskCache(): DiskCache.Snapshot? {
         return if (options.diskCachePolicy.readEnabled) {
-            imageLoader.diskCache?.openSnapshot(diskCacheKey)
+            val cache = imageLoader.diskCache ?: return null
+            val snapshot = cache.openSnapshot(diskCacheKey) ?: return null
+            if (coverCache.isUsable(snapshot.data.toFile())) {
+                snapshot
+            } else {
+                snapshot.close()
+                cache.remove(diskCacheKey)
+                null
+            }
         } else {
             null
         }
@@ -245,17 +265,21 @@ class MangaCoverFetcher(
     private fun writeToDiskCache(
         response: Response,
     ): DiskCache.Snapshot? {
+        if (!options.diskCachePolicy.writeEnabled) return null
         val diskCache = imageLoader.diskCache
         val editor = diskCache?.openEditor(diskCacheKey) ?: return null
         try {
             diskCache.fileSystem.write(editor.data) {
                 response.body.source().readAll(this)
             }
+            if (!coverCache.isUsable(editor.data.toFile())) {
+                throw java.io.IOException("Invalid cover image")
+            }
             return editor.commitAndOpenSnapshot()
         } catch (e: Exception) {
             try {
                 editor.abort()
-            } catch (ignored: Exception) {
+            } catch (_: Exception) {
             }
             throw e
         }
@@ -297,6 +321,7 @@ class MangaCoverFetcher(
                 url = data.thumbnailUrl,
                 isLibraryManga = data.favorite,
                 options = options,
+                coverCache = coverCache,
                 coverFileLazy = lazy { coverCache.getCoverFile(data.thumbnailUrl) },
                 customCoverFileLazy = lazy { coverCache.getCustomCoverFile(data.id) },
                 diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
@@ -318,6 +343,7 @@ class MangaCoverFetcher(
                 url = data.url,
                 isLibraryManga = data.isMangaFavorite,
                 options = options,
+                coverCache = coverCache,
                 coverFileLazy = lazy { coverCache.getCoverFile(data.url) },
                 customCoverFileLazy = lazy { coverCache.getCustomCoverFile(data.mangaId) },
                 diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
@@ -335,7 +361,9 @@ class MangaCoverFetcher(
         private val CACHE_CONTROL_NO_NETWORK_NO_CACHE = CacheControl.Builder().noCache().onlyIfCached().build()
 
         private const val HTTP_NOT_MODIFIED = 304
+        private const val MAX_CONCURRENT_NETWORK_REQUESTS = 8
 
         private val concurrentRequests = DeDupeConcurrentRequests<FetchResult>()
+        private val networkSemaphore = Semaphore(MAX_CONCURRENT_NETWORK_REQUESTS)
     }
 }

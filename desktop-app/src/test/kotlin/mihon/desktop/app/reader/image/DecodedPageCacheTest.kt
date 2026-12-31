@@ -34,6 +34,24 @@ class DecodedPageCacheTest {
     }
 
     @Test
+    fun `late inserts respect the budget without closing visible pages`() {
+        val cache = DecodedPageCache(maxBytes = 100)
+        cache.retainAround(1, 0)
+        cache.put(PageKey(1, 0), page())
+        val visible = PageKey(1, 1)
+        cache.show(visible)
+        val extra = page()
+        cache.put(visible, extra)
+        cache.retainedBytes shouldBe 100L
+        cache.pendingReleaseBytes shouldBe 100L
+        extra.isClosed shouldBe false
+        cache.hide(visible)
+        extra.isClosed shouldBe true
+        cache.pendingReleaseBytes shouldBe 0L
+        cache.close()
+    }
+
+    @Test
     fun `turning many pages keeps the cache bounded`() {
         val cache = DecodedPageCache()
         (0 until 200).forEach { current ->

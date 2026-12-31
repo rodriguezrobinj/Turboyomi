@@ -21,6 +21,7 @@ import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import mihon.data.cache.ChapterCache
+import mihon.desktop.app.image.LibraryCoverSync
 import mihon.desktop.app.track.PendingLogins
 import mihon.desktop.app.track.TrackLoginHandler
 import mihon.desktop.app.tray.TrayPreferences
@@ -45,6 +46,7 @@ interface AppGraph : DesktopGraph, ViewModelGraph {
     val uiPreferences: UiPreferences
     val basePreferences: BasePreferences
     val coverCache: CoverCache
+    val libraryCoverSync: LibraryCoverSync
     val chapterCache: ChapterCache
     val mihonExtensionManager: ExtensionManager
     val sourcePreferences: SourcePreferences

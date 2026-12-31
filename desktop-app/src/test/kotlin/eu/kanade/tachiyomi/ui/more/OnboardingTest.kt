@@ -1,10 +1,12 @@
 package eu.kanade.tachiyomi.ui.more
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import mihon.desktop.app.main.AppContent
@@ -43,6 +45,24 @@ class OnboardingTest {
             shown.set(true)
         }
     }
+
+    @Test
+    fun `the smallest window shows the themes' names above the wizard's button`() =
+        runDesktopComposeUiTest(width = 784, height = 560) {
+            val graph = startTestApp()
+            val shown = graph.basePreferences.shownOnboardingFlow
+            shown.set(false)
+            try {
+                setContent { AppContent(graph, crash = null, onRestart = {}) }
+
+                waitForText(str(MR.strings.onboarding_heading))
+                val name = onNodeWithText(str(MR.strings.theme_greenapple)).getUnclippedBoundsInRoot()
+                val button = onNodeWithText(str(MR.strings.onboarding_action_next)).getUnclippedBoundsInRoot()
+                (name.bottom < button.top) shouldBe true
+            } finally {
+                shown.set(true)
+            }
+        }
 
     @Test
     fun `someone with a library already knows the app and skips it`() {

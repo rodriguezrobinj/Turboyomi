@@ -121,7 +121,7 @@ class ReaderScreenTest {
     fun `a page that can't be decoded shows the error with retry and the next one still reads`() = runComposeUiTest {
         openReader(WindowControls(WindowState()), corruptFirstPage = true)
         waitUntil(timeoutMillis = 15_000) {
-            onAllNodes(hasText(str(MR.strings.decode_image_error))).fetchSemanticsNodes().isNotEmpty()
+            onAllNodes(hasText(str(MR.strings.desktop_invalid_page))).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithTag(READER_TAG).performKeyInput { pressKey(Key.DirectionRight) }
         waitForTag("page 2 ready")

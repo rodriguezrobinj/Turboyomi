@@ -8,10 +8,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mihon.core.metro.AppCoroutineScope
 import mihon.desktop.core.AppDirs
+import okio.Source
+import okio.buffer
+import okio.sink
+import org.jetbrains.skia.Image
 import tachiyomi.domain.manga.model.Manga
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Class used to create cover cache.
@@ -141,6 +148,68 @@ class CoverCache(
             if (!customCoversIndexed) deletedWhileIndexing.add(file.name)
         }
         return deleted
+    }
+
+    private val validated = ConcurrentHashMap<File, Pair<Long, Long>>()
+
+    /** Older versions may have saved an HTML response under an image URL. Check each revision once. */
+    fun isUsable(file: File): Boolean {
+        if (!file.isFile) return false
+        val version = file.length() to file.lastModified()
+        if (validated[file] == version) return true
+        if (!isCover(file)) return false
+        validated[file] = version
+        return true
+    }
+
+    private fun isCover(file: File): Boolean = try {
+        val bytes = file.readBytes()
+        Image.makeFromEncoded(bytes).use { image ->
+            image.width > 0 && image.height > 0 &&
+                when {
+                    bytes[0] == 0x89.toByte() ->
+                        bytes.size >= 12 &&
+                            bytes.copyOfRange(bytes.size - 8, bytes.size - 4).decodeToString() == "IEND"
+                    bytes[0] == 0xff.toByte() -> (bytes.lastIndex downTo 1).any { index ->
+                        bytes[index - 1] == 0xff.toByte() && bytes[index] == 0xd9.toByte()
+                    }
+                    else -> true
+                }
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Atomically writes [input] into [cacheFile] via a sibling temp file so concurrent readers never see partial bytes.
+     */
+    @Throws(IOException::class)
+    fun writeCover(cacheFile: File, input: Source) {
+        val dir = cacheFile.parentFile?.also { it.mkdirs() }
+            ?: throw IOException("Cover cache file has no parent directory: $cacheFile")
+        val tmp = File.createTempFile("${cacheFile.name}.", ".tmp", dir)
+        try {
+            tmp.sink().buffer().use { output ->
+                output.writeAll(input)
+            }
+            if (!isCover(tmp)) {
+                throw IOException("Invalid cover response for ${cacheFile.name}")
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    cacheFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: IOException) {
+                Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            validated[cacheFile] = cacheFile.length() to cacheFile.lastModified()
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
     }
 
     // desktop: library covers persist next to the other local data, not in a cache Windows may clear

@@ -1076,4 +1076,16 @@
     <string name="transition_animation_stack_up">Apilar (arriba)</string>
     <string name="desktop_support_mihon_note">%1$s es un fork de Mihon. Estas donaciones van al equipo de Mihon, que hace la app sobre la que está construido.</string>
     <string name="desktop_connected_to_wifi_or_cable">Solo con Wi-Fi o cable (sin datos móviles)</string>
+    <!-- Desktop reader, updates and library -->
+    <string name="desktop_save_full">Guardar página completa</string>
+    <string name="desktop_copy_full">Copiar página completa</string>
+    <string name="desktop_missing_page">El archivo ya no está disponible. Vuelve a cargar la página.</string>
+    <string name="desktop_invalid_page">La imagen está dañada o su formato no es compatible.</string>
+    <string name="desktop_save_failed">No se pudo guardar la página. Revisa el destino y el espacio disponible.</string>
+    <string name="desktop_copy_failed">No se pudo copiar la página. Revisa el portapapeles e inténtalo de nuevo.</string>
+    <string name="desktop_incomplete_release">A esta versión le falta el instalador o la suma de verificación. Inténtalo más tarde.</string>
+    <string name="desktop_edit_failed">No se pudo guardar la ficha. Revisa la carpeta de datos.</string>
+    <string name="desktop_waiting_extension">Esperando extensión</string>
+    <string name="desktop_previous_theme">Tema anterior</string>
+    <string name="desktop_next_theme">Tema siguiente</string>
 </resources>

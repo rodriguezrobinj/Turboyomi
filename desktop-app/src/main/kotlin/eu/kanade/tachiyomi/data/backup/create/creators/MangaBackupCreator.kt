@@ -9,8 +9,10 @@ import eu.kanade.tachiyomi.data.backup.models.toBackupTracking
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.Json
 import mihon.core.common.extensions.toByteArray
 import mihon.core.common.extensions.toEpochMillisOrZero
+import mihon.desktop.app.manga.MangaEdits
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.history.repository.HistoryRepository
@@ -20,6 +22,7 @@ import tachiyomi.domain.track.repository.TrackRepository
 
 @Inject
 class MangaBackupCreator(
+    private val mangaEdits: MangaEdits,
     private val mangaRepository: MangaRepository,
     private val chapterRepository: ChapterRepository,
     private val categoryRepository: CategoryRepository,
@@ -56,6 +59,7 @@ class MangaBackupCreator(
 
         return mangas.map { manga ->
             val mangaObject = manga.toBackupManga()
+            mangaObject.desktopEdit = mangaEdits.get(manga)?.let { Json.encodeToString(it) }
             val chapters = chaptersByMangaId[manga.id].orEmpty()
 
             mangaObject.excludedScanlators = excludedScanlatorsByMangaId[manga.id].orEmpty()

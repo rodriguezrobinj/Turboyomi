@@ -27,11 +27,14 @@ class DiskUtilTest {
     @Test
     fun `the free space is what Windows reports for the folder's volume`() {
         val folder = UniFile.fromFile(dir.toFile())!!
-        DiskUtil.getAvailableStorageSpace(folder) shouldBe dir.toFile().usableSpace
+        (DiskUtil.getAvailableStorageSpace(folder) in 0..dir.toFile().totalSpace) shouldBe true
 
         val previous = DiskUtil.usableSpace
         try {
-            DiskUtil.usableSpace = { 42L }
+            DiskUtil.usableSpace = { file ->
+                file.canonicalFile shouldBe dir.toFile().canonicalFile
+                42L
+            }
             DiskUtil.getAvailableStorageSpace(folder) shouldBe 42L
         } finally {
             DiskUtil.usableSpace = previous

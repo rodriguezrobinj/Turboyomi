@@ -306,3 +306,9 @@ insertNetworkManga {
     WHERE source_id = :sourceId
     AND remote_url = :remoteUrl;
 }
+
+libraryCovers:
+SELECT id, source_id, remote_cover, state_cover_last_modified
+FROM manga
+WHERE user_favorite_at IS NOT NULL AND remote_cover IS NOT NULL
+ORDER BY id;

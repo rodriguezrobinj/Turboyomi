@@ -20,6 +20,8 @@ import okio.Path.Companion.toOkioPath
 
 /** Mihon's App.newImageLoader for desktop: same fetchers and keyers, Skia decoding, caches under AppDirs. */
 object DesktopImageLoader {
+    private const val DISK_CACHE_MAX_BYTES = 512L * 1024 * 1024
+
     fun create(graph: AppGraph): ImageLoader {
         val callFactory = lazy { graph.networkHelper.client }
         return ImageLoader.Builder(PlatformContext.INSTANCE)
@@ -40,12 +42,12 @@ object DesktopImageLoader {
             .diskCache {
                 DiskCache.Builder()
                     .directory(graph.appDirs.cache.resolve("covers").toOkioPath())
-                    .maxSizeBytes(250L * 1024 * 1024)
+                    .maxSizeBytes(DISK_CACHE_MAX_BYTES)
                     .build()
             }
-            // Coil spawns a new thread for every image load by default
-            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
+            // Disk hits must not wait behind slow network fetches (which MangaCoverFetcher bounds separately)
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(32))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(6))
             .build()
     }
 

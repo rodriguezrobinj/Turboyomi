@@ -17,6 +17,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import mihon.desktop.app.manga.MangaEdits
 import mihon.desktop.app.testing.TestAppGraph
 import mihon.desktop.app.testing.TestBackups
 import mihon.desktop.app.testing.TestSources
@@ -68,6 +70,24 @@ class BackupRestoreTest {
         val file = File(dir, "copia-${System.nanoTime()}.tachibk").also { TestBackups.write(it, backup) }
         graph.backupJob.restore(file, options) shouldBe true
         graph.backupJob.awaitIdle()
+    }
+
+    @Test
+    fun `desktop edits survive restore`(): Unit = runBlocking {
+        val edit = MangaEdits.Edit("Edited", "Author", "", "Description", emptyList(), 1)
+        val item = manga("/restaurar/edited", edit.title).apply { desktopEdit = Json.encodeToString(edit) }
+        restore(Backup(backupManga = listOf(item)))
+        val restored = graph.getMangaByUrlAndSourceId.await(item.url, item.source)!!
+        graph.mangaEdits.get(restored) shouldBe edit
+    }
+
+    @Test
+    fun `an unreadable edit does not keep its manga from being restored`(): Unit = runBlocking {
+        val item = manga("/restaurar/edit-roto", "Edición rota").apply { desktopEdit = "no es json" }
+        restore(Backup(backupManga = listOf(item)))
+        val restored = graph.getMangaByUrlAndSourceId.await(item.url, item.source)!!
+        restored.title shouldBe "Edición rota"
+        graph.mangaEdits.get(restored) shouldBe null
     }
 
     @Test

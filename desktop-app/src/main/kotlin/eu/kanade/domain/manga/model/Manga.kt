@@ -42,7 +42,7 @@ fun Manga.toSManga(): SManga = SManga.create().also {
     it.artist = artist
     it.author = author
     it.description = description
-    it.genre = genre.orEmpty().joinToString()
+    it.genres = genre.orEmpty()
     it.status = status.toInt()
     it.thumbnail_url = thumbnailUrl
     it.initialized = initialized
@@ -53,11 +53,7 @@ fun Manga.copyFrom(other: SManga): Manga {
     val author = other.author ?: author
     val artist = other.artist ?: artist
     val description = other.description ?: description
-    val genres = if (other.genre != null) {
-        other.getGenres()
-    } else {
-        genre
-    }
+    val genres = other.genres.ifEmpty { genre }
     val thumbnailUrl = other.thumbnail_url ?: thumbnailUrl
     return this.copy(
         author = author,

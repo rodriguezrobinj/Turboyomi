@@ -65,6 +65,19 @@ class BackupCreatorTest {
         }
 
     @Test
+    fun `a backup carries the override independently of the source memo`(): Unit = runBlocking {
+        val manga = TestLibrary.libraryManga(graph, TestLibrary.category(graph))
+        val edit = mihon.desktop.app.manga.MangaEdits.Edit(manga.title, "author", "", "edited", emptyList(), 1)
+        graph.mangaEdits.save(manga, edit)
+        val entry = graph.backupDecoder.decodeEntries(backup("edited.tachibk")).toList().single { it.url == manga.url }
+        val saved = kotlinx.serialization.json.Json.decodeFromString<mihon.desktop.app.manga.MangaEdits.Edit>(
+            requireNotNull(entry.desktopEdit),
+        )
+        saved.author shouldBe edit.author
+        entry.getMangaImpl().memo shouldBe manga.memo
+    }
+
+    @Test
     fun `the file is gzip and Mihon's whole-backup decoding reads it`(): Unit = runBlocking {
         TestLibrary.libraryManga(graph, TestLibrary.category(graph))
 
