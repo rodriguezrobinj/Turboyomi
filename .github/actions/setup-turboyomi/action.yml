@@ -25,7 +25,8 @@ runs:
         curl -sSL -o "$RUNNER_TEMP/wix.zip" https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
         # WiX publishes no checksum: this is the file's hash as first downloaded, so a swapped zip can't reach the MSI
         [ "$(sha256sum < "$RUNNER_TEMP/wix.zip" | cut -d' ' -f1)" = 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31 ]
-        unzip -q -o "$RUNNER_TEMP/wix.zip" -d "$dir"
+        # Windows' own tar reads zips; the runner's Git Bash no longer ships unzip
+        "$SYSTEMROOT/System32/tar.exe" -xf "$RUNNER_TEMP/wix.zip" -C "$(cygpath -w "$dir")"
     - name: Tracker keys
       if: inputs.tracker-keys != ''
       shell: bash
