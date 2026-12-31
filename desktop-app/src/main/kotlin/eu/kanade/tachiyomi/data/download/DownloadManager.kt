@@ -33,6 +33,7 @@ import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
+import java.io.IOException
 
 /**
  * This class is used to manage chapter downloads in the application. It must be instantiated once
@@ -54,6 +55,8 @@ class DownloadManager(
     private val pendingDeleter: DownloadPendingDeleter,
     private val downloadJob: DownloadJob,
 ) {
+
+    val waitingForExtension get() = downloader.waitingForExtension
 
     val queueState
         get() = downloader.queueState
@@ -346,17 +349,10 @@ class DownloadManager(
 
         if (oldFolder.name == newName) return@withContext
 
-        val capitalizationChanged = oldFolder.name.equals(newName, ignoreCase = true)
-        if (capitalizationChanged) {
-            val tempName = newName + Downloader.TMP_DIR_SUFFIX
-            if (!oldFolder.renameTo(tempName)) {
-                logcat(LogPriority.ERROR) { "Failed to rename source download folder: ${oldFolder.name}" }
-                return@withContext
-            }
-        }
-
-        if (!oldFolder.renameTo(newName)) {
-            logcat(LogPriority.ERROR) { "Failed to rename source download folder: ${oldFolder.name}" }
+        try {
+            oldFolder.moveDownload(newName)
+        } catch (e: IOException) {
+            logcat(LogPriority.ERROR, e) { "Failed to rename source download folder: ${oldFolder.name}" }
         }
     }
 
@@ -373,22 +369,13 @@ class DownloadManager(
 
         if (oldFolder.name == newName) return@withContext
 
-        // just to be safe, don't allow downloads for this manga while renaming it
-        downloader.removeFromQueue(manga)
-
-        val capitalizationChanged = oldFolder.name.equals(newName, ignoreCase = true)
-        if (capitalizationChanged) {
-            val tempName = newName + Downloader.TMP_DIR_SUFFIX
-            if (!oldFolder.renameTo(tempName)) {
-                logcat(LogPriority.ERROR) { "Failed to rename manga download folder: ${oldFolder.name}" }
-                return@withContext
+        try {
+            downloader.renameManga(manga, newTitle) {
+                val renamed = oldFolder.moveDownload(newName)
+                cache.renameManga(manga, renamed, newTitle)
             }
-        }
-
-        if (oldFolder.renameTo(newName)) {
-            cache.renameManga(manga, oldFolder, newTitle)
-        } else {
-            logcat(LogPriority.ERROR) { "Failed to rename manga download folder: ${oldFolder.name}" }
+        } catch (e: IOException) {
+            logcat(LogPriority.ERROR, e) { "Failed to rename manga download folder: ${oldFolder.name}" }
         }
     }
 
@@ -422,11 +409,12 @@ class DownloadManager(
 
             if (oldDownload.name == newName) return@withContext
 
-            if (oldDownload.renameTo(newName)) {
+            try {
+                oldDownload.moveDownload(newName)
                 cache.removeChapter(oldChapter, manga)
                 cache.addChapter(newName, mangaDir, manga)
-            } else {
-                logcat(LogPriority.ERROR) { "Could not rename downloaded chapter: ${oldNames.joinToString()}" }
+            } catch (e: IOException) {
+                logcat(LogPriority.ERROR, e) { "Could not rename downloaded chapter: ${oldNames.joinToString()}" }
             }
         }
 

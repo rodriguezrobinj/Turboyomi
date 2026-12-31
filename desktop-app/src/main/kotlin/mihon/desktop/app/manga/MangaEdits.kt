@@ -4,6 +4,10 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
@@ -12,8 +16,10 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaRemoteUpdate
 import tachiyomi.domain.manga.repository.MangaRepository
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.io.path.exists
-import kotlin.io.path.moveTo
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -42,28 +48,48 @@ class MangaEdits(
     )
 
     private val file = appDirs.data.resolve("manga-edits.json")
-    private val edits: MutableMap<String, Edit> by lazy { load() }
+    private val lock = Mutex()
 
-    fun get(manga: Manga): Edit? = synchronized(this) { edits[key(manga)] }
+    @Volatile private var snapshot: Map<String, Edit>? = null
 
-    suspend fun save(manga: Manga, changes: Edit) {
-        val edit = synchronized(this) {
-            changes.copy(sourceTitle = edits[key(manga)]?.sourceTitle ?: manga.title).also {
-                edits[key(manga)] = it
-                write()
-            }
-        }
-        mangaRepository.updateRemote(titleUpdate(manga, edit.title).withEdit(edit))
-        // The downloads folder is named after the title, as when a refresh renames it
+    private fun edits(): Map<String, Edit> = snapshot ?: synchronized(this) {
+        snapshot ?: load().also { snapshot = it }
+    }
+
+    fun get(manga: Manga): Edit? = edits()[key(manga)]
+
+    suspend fun save(manga: Manga, changes: Edit) = lock.withLock {
+        val edit = changes.copy(sourceTitle = get(manga)?.sourceTitle ?: manga.title)
+        commit(manga, edit, titleUpdate(manga, edit.title).withEdit(edit))
         if (edit.title != manga.title) downloadManager.renameManga(manga, edit.title)
     }
 
-    /** Drops the edit and puts the source's title back; a refresh then brings the other details back. */
-    suspend fun clear(manga: Manga) {
-        val edit = synchronized(this) { edits.remove(key(manga))?.also { write() } } ?: return
-        val title = edit.sourceTitle?.takeIf { it != manga.title } ?: return
-        mangaRepository.updateRemote(titleUpdate(manga, title))
-        downloadManager.renameManga(manga, title)
+    suspend fun clear(manga: Manga) = lock.withLock {
+        val edit = get(manga) ?: return@withLock
+        val title = edit.sourceTitle ?: manga.title
+        commit(manga, null, titleUpdate(manga, title))
+        if (title != manga.title) downloadManager.renameManga(manga, title)
+    }
+
+    /** Keep the previous snapshot until the new file is durable. Roll back if the database rejects it. */
+    private suspend fun commit(manga: Manga, edit: Edit?, update: MangaRemoteUpdate) = withContext(NonCancellable) {
+        val previous = edits()
+        val next = if (edit == null) previous - key(manga) else previous + (key(manga) to edit)
+        write(next)
+        try {
+            check(mangaRepository.updateRemote(update))
+        } catch (e: Exception) {
+            write(previous)
+            throw e
+        }
+    }
+
+    suspend fun restore(missing: Map<String, Edit>) = lock.withLock {
+        if (missing.isNotEmpty()) {
+            val previous = edits()
+            val next = missing + previous
+            if (next != previous) write(next)
+        }
     }
 
     /** The manga as it is, but [title]: null details and cover are left alone. */
@@ -82,18 +108,33 @@ class MangaEdits(
         coverLastModified = null,
     )
 
-    private fun load(): MutableMap<String, Edit> = try {
-        if (file.exists()) json.decodeFromString<Map<String, Edit>>(file.readText()).toMutableMap() else mutableMapOf()
-    } catch (e: Exception) {
-        logcat(LogPriority.ERROR, e) { "Couldn't read the manga edits" }
-        mutableMapOf()
+    private fun load(): Map<String, Edit> {
+        if (!file.exists()) return emptyMap()
+        val raw = file.readText()
+        return try {
+            json.decodeFromString<Map<String, Edit>>(raw)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // Preserve unreadable bytes before allowing any new edits.
+            val backup = Files.createTempFile(file.parent, "manga-edits-", ".invalid")
+            Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING)
+            logcat(LogPriority.ERROR, e) { "Unreadable edits preserved at $backup" }
+            emptyMap()
+        }
     }
 
-    // Through a temporary file, so a crash mid-write leaves the last good one
-    private fun write() {
-        val part = file.resolveSibling("${file.fileName}.part")
-        part.writeText(json.encodeToString(edits.toMap()))
-        part.moveTo(file, overwrite = true)
+    private fun write(next: Map<String, Edit>) {
+        val part = Files.createTempFile(file.parent, "manga-edits-", ".part")
+        try {
+            part.writeText(json.encodeToString(next))
+            try {
+                Files.move(part, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(part, file, StandardCopyOption.REPLACE_EXISTING)
+            }
+            snapshot = next
+        } finally {
+            Files.deleteIfExists(part)
+        }
     }
 
     companion object {

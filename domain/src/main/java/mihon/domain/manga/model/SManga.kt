@@ -10,7 +10,7 @@ fun SManga.toDomainManga(sourceId: Long): Manga {
         artist = artist,
         author = author,
         description = description,
-        genre = getGenres(),
+        genre = genres.ifEmpty { null },
         status = status.toLong(),
         thumbnailUrl = thumbnail_url,
         updateStrategy = update_strategy,

@@ -59,10 +59,12 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.desktop.app.browser.EmbeddedBrowser
 import mihon.desktop.app.main.ShortcutHelp
 import mihon.desktop.app.platform.ExitHooks
@@ -354,13 +356,8 @@ fun ReaderContent(viewModel: ReaderViewModel, onClose: () -> Unit) {
                             onRetry = viewModel::retryPage,
                             onController = { controller = it },
                             jump = state.chapterJumps,
-                            onSave = { page -> savePage(context, state, page) },
-                            onCopy = { page ->
-                                scope.launch(Dispatchers.IO) {
-                                    page.stream?.let { PageActions.copyImage(it().use { s -> s.readBytes() }) }
-                                    context.toast(MR.strings.desktop_image_copied)
-                                }
-                            },
+                            onSave = { page -> scope.launch { exportPage(context, state, page, copy = false) } },
+                            onCopy = { page -> scope.launch { exportPage(context, state, page, copy = true) } },
                         )
                     } else {
                         PagerViewer(
@@ -389,13 +386,8 @@ fun ReaderContent(viewModel: ReaderViewModel, onClose: () -> Unit) {
                             onRetry = viewModel::retryPage,
                             onController = { controller = it },
                             jump = state.chapterJumps,
-                            onSave = { page -> savePage(context, state, page) },
-                            onCopy = { page ->
-                                scope.launch(Dispatchers.IO) {
-                                    page.stream?.let { PageActions.copyImage(it().use { s -> s.readBytes() }) }
-                                    context.toast(MR.strings.desktop_image_copied)
-                                }
-                            },
+                            onSave = { page -> scope.launch { exportPage(context, state, page, copy = false) } },
+                            onCopy = { page -> scope.launch { exportPage(context, state, page, copy = true) } },
                         )
                     }
                 }
@@ -469,16 +461,33 @@ fun ReaderContent(viewModel: ReaderViewModel, onClose: () -> Unit) {
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
-private fun savePage(context: Context, state: ReaderViewModel.State, page: ReaderPage) {
-    val bytes = page.stream?.invoke()?.use { it.readBytes() } ?: return
-    val name = listOfNotNull(state.manga?.title, state.currentChapter?.chapter?.name, page.number.toString())
-        .joinToString(" - ")
-        .replace(Regex("""[\\/:*?"<>|]"""), "_")
-    val file =
-        FileDialogs.saveFile(context.stringResource(MR.strings.action_save), "$name.${PageActions.extensionOf(bytes)}")
-            ?: return
-    file.writeBytes(bytes)
-    context.toast(MR.strings.picture_saved)
+private suspend fun exportPage(context: Context, state: ReaderViewModel.State, page: ReaderPage, copy: Boolean) {
+    val open = page.stream
+    if (open == null) {
+        context.toast(MR.strings.desktop_missing_page)
+        return
+    }
+    try {
+        if (copy) {
+            withContext(Dispatchers.IO) { PageActions.copyImage(open().use { it.readBytes() }) }
+            context.toast(MR.strings.desktop_image_copied)
+        } else {
+            val extension = withContext(Dispatchers.IO) { PageActions.extensionOf(open().use { it.readNBytes(16) }) }
+            val name = listOfNotNull(state.manga?.title, page.chapter.chapter.name, page.number.toString())
+                .joinToString(" - ")
+                .replace(Regex("""[\\/:*?"<>|]"""), "_")
+            val file =
+                FileDialogs.saveFile(context.stringResource(MR.strings.action_save), "$name.$extension") ?: return
+            withContext(Dispatchers.IO) { PageActions.save(file, open) }
+            context.toast(MR.strings.picture_saved)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: java.io.FileNotFoundException) {
+        context.toast(MR.strings.desktop_missing_page)
+    } catch (_: Exception) {
+        context.toast(if (copy) MR.strings.desktop_copy_failed else MR.strings.desktop_save_failed)
+    }
 }
 
 /** Mihon's dualPageView: never, always, or when the window is wider than tall. */

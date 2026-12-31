@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,12 +31,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
@@ -43,6 +49,7 @@ import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.isDynamicColorAvailable
+import kotlinx.coroutines.launch
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.roundedfilled.CheckCircle
 import tachiyomi.i18n.MR
@@ -73,50 +80,79 @@ private fun AppThemesList(
     amoled: Boolean,
     onItemClick: (AppTheme) -> Unit,
 ) {
-    val context = LocalContext.current
     val appThemes = remember {
         AppTheme.entries
             .filterNot { it.titleRes == null || (it == AppTheme.MONET && !DeviceUtil.isDynamicColorAvailable) }
     }
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = PrefsHorizontalPadding),
-        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
-    ) {
-        items(
-            items = appThemes,
-            key = { it.name },
-        ) { appTheme ->
-            Column(
-                modifier = Modifier
-                    .width(114.dp)
-                    .padding(top = 8.dp),
-            ) {
-                TachiyomiTheme(
-                    appTheme = appTheme,
-                    amoled = amoled,
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // desktop: the list sits in a scrolling column, so only the window tells how much height there is. In the smallest
+    // window the previews shrink until their names clear the wizard's button.
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val width = ((windowHeight - 456.dp) * 9f / 16f).coerceIn(84.dp, 114.dp)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val previous = stringResource(MR.strings.desktop_previous_theme)
+        IconButton(
+            enabled = list.canScrollBackward,
+            onClick = { scope.launch { list.animateScrollToItem((list.firstVisibleItemIndex - 1).coerceAtLeast(0)) } },
+            modifier = Modifier.semantics { contentDescription = previous },
+        ) { Text("‹", style = MaterialTheme.typography.headlineMedium) }
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            state = list,
+            contentPadding = PaddingValues(horizontal = PrefsHorizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+        ) {
+            items(
+                items = appThemes,
+                key = { it.name },
+            ) { appTheme ->
+                Column(
+                    modifier = Modifier
+                        .width(width)
+                        .padding(top = 8.dp),
                 ) {
-                    AppThemePreviewItem(
-                        selected = currentTheme == appTheme,
-                        onClick = {
-                            onItemClick(appTheme) // desktop: the theme recomposes, no Activity to recreate
+                    TachiyomiTheme(
+                        appTheme = appTheme,
+                        amoled = amoled,
+                    ) {
+                        AppThemePreviewItem(
+                            selected = currentTheme == appTheme,
+                            onClick = {
+                                onItemClick(appTheme) // desktop: the theme recomposes, no Activity to recreate
+                            },
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = stringResource(appTheme.titleRes!!),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .secondaryItemAlpha(),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        minLines = 2,
+                        style = if (width < 100.dp) {
+                            MaterialTheme.typography.bodySmall
+                        } else {
+                            MaterialTheme.typography.bodyMedium
                         },
                     )
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = stringResource(appTheme.titleRes!!),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .secondaryItemAlpha(),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    minLines = 2,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
             }
         }
+        val next = stringResource(MR.strings.desktop_next_theme)
+        IconButton(
+            enabled = list.canScrollForward,
+            onClick = {
+                scope.launch {
+                    list.animateScrollToItem((list.firstVisibleItemIndex + 1).coerceAtMost(appThemes.lastIndex))
+                }
+            },
+            modifier = Modifier.semantics { contentDescription = next },
+        ) { Text("›", style = MaterialTheme.typography.headlineMedium) }
     }
 }
 

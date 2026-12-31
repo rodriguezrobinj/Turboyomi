@@ -35,8 +35,8 @@ import kotlinx.coroutines.withContext
 import mihon.app.di.AppGraph
 import mihon.desktop.app.main.AppProviders
 import mihon.desktop.app.platform.AppTitleBar
-import mihon.desktop.app.startup.MIN_HEIGHT
-import mihon.desktop.app.startup.MIN_WIDTH
+import mihon.desktop.app.startup.minimumWindowSize
+import mihon.desktop.app.startup.screenWorkAreas
 import mihon.desktop.core.AppDirs
 import mihon.desktop.core.cef.BrowserSession
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -51,19 +51,24 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 import xyz.nulldev.androidcompat.webkit.CefHelper
-import java.awt.Dimension
 
 /** The WebView window (spec 2b §3 E): one at a time, reused and brought to the front for the next page asked for. */
 @Composable
 fun EmbeddedBrowserWindow(graph: AppGraph) {
     val request = EmbeddedBrowser.window ?: return
-    val state = rememberWindowState(size = DpSize(1100.dp, 800.dp))
+    val screens = remember { screenWorkAreas() }
+    val state = rememberWindowState(
+        size = DpSize(
+            1100.coerceAtMost(screens.first().width).dp,
+            800.coerceAtMost(screens.first().height).dp,
+        ),
+    )
     Window(
         onCloseRequest = EmbeddedBrowser::close,
         state = state,
         title = AppDirs.APP_NAME,
     ) {
-        window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT)
+        window.minimumSize = minimumWindowSize(screens)
         LaunchedEffect(request) { window.toFront() }
         AppProviders(graph) {
             Column(Modifier.fillMaxSize()) {

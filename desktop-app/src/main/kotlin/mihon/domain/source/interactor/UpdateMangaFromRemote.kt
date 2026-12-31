@@ -10,6 +10,8 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.desktop.app.manga.MangaEdits
@@ -72,14 +74,18 @@ class UpdateMangaFromRemote(
                 fetchDetails = fetchDetails,
                 fetchChapters = fetchChapters,
             )
-            awaitUpdateFromSource(manga, update.manga, manualFetch)
-            val newChapters = syncChaptersWithSource.await(
-                rawSourceChapters = update.chapters,
-                manga = manga,
-                source = source,
-                manualFetch = manualFetch,
-                fetchWindow = fetchWindow,
-            )
+            val newChapters = coroutineScope {
+                val sourceChapters = async { update.chapters() }
+                val fetchedManga = update.manga()
+                awaitUpdateFromSource(manga, fetchedManga, manualFetch)
+                syncChaptersWithSource.await(
+                    rawSourceChapters = sourceChapters.await(),
+                    manga = manga,
+                    source = source,
+                    manualFetch = manualFetch,
+                    fetchWindow = fetchWindow,
+                )
+            }
             val updatedManga = mangaRepository.getMangaById(manga.id)
 
             Result.success(RemoteMangaUpdate(manga = updatedManga, newChapters = newChapters))
@@ -133,7 +139,7 @@ class UpdateMangaFromRemote(
             author = remoteManga.author,
             artist = remoteManga.artist,
             description = remoteManga.description,
-            genre = remoteManga.getGenres(),
+            genre = remoteManga.genres.ifEmpty { null },
             thumbnailUrl = thumbnailUrl,
             status = remoteManga.status.toLong(),
             updateStrategy = remoteManga.update_strategy,

@@ -44,7 +44,12 @@ class MangaEditsTest {
         val graph = startTestApp()
         val manga = TestLibrary.libraryManga(graph, TestLibrary.category(graph))
 
+        val file = graph.appDirs.data.resolve("manga-edits.json").toFile()
+        file.writeText("{incomplete")
         graph.mangaEdits.save(manga, edit)
+        file.parentFile.listFiles().orEmpty().any {
+            it.name.endsWith(".invalid") && it.readText() == "{incomplete"
+        } shouldBe true
 
         val saved = graph.getManga.await(manga.id)!!
         saved.title shouldBe edit.title

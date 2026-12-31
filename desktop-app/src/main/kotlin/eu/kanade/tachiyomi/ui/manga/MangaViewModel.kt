@@ -1111,14 +1111,26 @@ class MangaViewModel(
     fun saveInfo(edit: MangaEdits.Edit) {
         val manga = manga ?: return
         dismissDialog()
-        viewModelScope.launch(Dispatchers.IO) { mangaEdits.save(manga, edit) }
+        editInfo { mangaEdits.save(manga, edit) }
+    }
+
+    private fun editInfo(action: suspend () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                context.toast(MR.strings.desktop_edit_failed)
+            }
+        }
     }
 
     /** Drops the user's details and fetches the source's again. */
     fun resetInfo() {
         val manga = manga ?: return
         dismissDialog()
-        viewModelScope.launch(Dispatchers.IO) {
+        editInfo {
             mangaEdits.clear(manga)
             fetchAllFromSource()
         }

@@ -8,6 +8,18 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 
 class PageActionsTest {
+    @Test
+    fun `an interrupted save keeps the original file`(@org.junit.jupiter.api.io.TempDir dir: java.io.File) {
+        val output = dir.resolve("existing.png").apply { writeText("old") }
+        io.kotest.assertions.throwables.shouldThrow<java.io.IOException> {
+            PageActions.save(output) { throw java.io.IOException("read failed") }
+        }
+        output.readText() shouldBe "old"
+        dir.list()!!.size shouldBe 1
+        PageActions.save(output) { "new".byteInputStream() }
+        output.readText() shouldBe "new"
+    }
+
     private fun image(format: String): ByteArray = ByteArrayOutputStream().also {
         ImageIO.write(BufferedImage(30, 40, BufferedImage.TYPE_INT_RGB), format, it)
     }.toByteArray()

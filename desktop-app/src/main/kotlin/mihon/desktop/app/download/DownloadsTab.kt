@@ -59,6 +59,7 @@ data object DownloadsTab : Tab {
     @Composable
     override fun Content() {
         val viewModel = metroViewModel<DownloadQueueViewModel>()
+        val waiting by viewModel.waitingForExtension.collectAsStateWithLifecycle()
         val groups by viewModel.state.collectAsStateWithLifecycle()
         val running by viewModel.isDownloaderRunning.collectAsStateWithLifecycle()
 
@@ -68,7 +69,7 @@ data object DownloadsTab : Tab {
                     title = stringResource(MR.strings.label_download_queue),
                     scrollBehavior = scrollBehavior,
                     actions = {
-                        if (groups.isNotEmpty()) {
+                        if (groups.isNotEmpty() || waiting.isNotEmpty()) {
                             AppBarActions(
                                 listOf(
                                     AppBar.OverflowAction(stringResource(MR.strings.action_order_by_upload_date)) {
@@ -109,7 +110,7 @@ data object DownloadsTab : Tab {
                 }
             },
         ) { contentPadding ->
-            if (groups.isEmpty()) {
+            if (groups.isEmpty() && waiting.isEmpty()) {
                 EmptyScreen(MR.strings.information_no_downloads, modifier = Modifier.padding(contentPadding))
                 return@Scaffold
             }
@@ -125,6 +126,15 @@ data object DownloadsTab : Tab {
                 state = listState,
                 contentPadding = contentPadding,
             ) {
+                if (waiting.isNotEmpty()) {
+                    item(key = "waiting-extension") {
+                        Text(
+                            "${stringResource(MR.strings.desktop_waiting_extension)} (${waiting.size}) · " +
+                                waiting.distinct().joinToString(),
+                            modifier = Modifier.padding(MaterialTheme.padding.medium),
+                        )
+                    }
+                }
                 groups.forEach { (source, downloads) ->
                     item(key = "source-${source.id}") {
                         Text(

@@ -33,7 +33,7 @@ class LocalSourceTest {
             emptyList(),
             true,
             false,
-        ).manga
+        ).manga()
 
     @Test
     fun `lists the manga folders by name, without hidden folders or loose files, and searches by name`(): Unit =
@@ -109,7 +109,7 @@ class LocalSourceTest {
                 title = "Capítulos José"
             }
             val chapters = source.getMangaUpdate(manga, emptyList(), fetchDetails = false, fetchChapters = true)
-                .chapters
+                .chapters()
 
             chapters.map { it.name } shouldContainExactly listOf("Cap 6", "Cap 4", "Cap 3", "Cap 2", "Cap 1")
             chapters.single { it.name == "Cap 3" }.chapter_number shouldBe 7.5f // from its ComicInfo.xml, not its name

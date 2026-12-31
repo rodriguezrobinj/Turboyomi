@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -73,13 +74,13 @@ import mihon.desktop.app.security.AppSecurity
 import mihon.desktop.app.security.SecureScreen
 import mihon.desktop.app.security.UnlockScreen
 import mihon.desktop.app.settings.AppLanguage
-import mihon.desktop.app.startup.MIN_HEIGHT
-import mihon.desktop.app.startup.MIN_WIDTH
 import mihon.desktop.app.startup.SavedWindow
 import mihon.desktop.app.startup.Smoke
 import mihon.desktop.app.startup.Startup
 import mihon.desktop.app.startup.WindowStateStore
+import mihon.desktop.app.startup.minimumWindowSize
 import mihon.desktop.app.startup.placeOnScreens
+import mihon.desktop.app.startup.screenWorkAreas
 import mihon.desktop.app.track.LoginUrls
 import mihon.desktop.app.track.ProtocolRegistrar
 import mihon.desktop.app.tray.AppTray
@@ -100,10 +101,10 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.util.handleScrollKey
-import java.awt.Dimension
-import java.awt.GraphicsEnvironment
-import java.awt.Rectangle
-import java.awt.Toolkit
+import java.awt.Frame
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import javax.swing.SwingUtilities
 import kotlin.io.path.Path
 import kotlin.io.path.createTempDirectory
 import kotlin.system.exitProcess
@@ -168,8 +169,13 @@ fun main(args: Array<String>) {
     DesktopImageLoader.install(graph)
     // Loads the installed extensions (their sources feed SourceManager) and the store listings at startup
     graph.mihonExtensionManager
+    // Keeps library covers persisted in CoverCache for offline viewing
+    graph.libraryCoverSync.start(CoroutineScope(SupervisorJob() + Dispatchers.IO))
     graph.startStorage()
-    ProtocolRegistrar.register(dirs.local.resolve("protocol-launch.args").toFile())
+    val integrateWithWindows = windowsIntegrationEnabled(System.getenv())
+    if (integrateWithWindows) {
+        ProtocolRegistrar.register(dirs.local.resolve("protocol-launch.args").toFile())
+    }
     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
         for (url in loginUrls) graph.trackLoginHandler.handle(url)
     }
@@ -193,23 +199,11 @@ fun main(args: Array<String>) {
     val appLock = AppLock(graph.securityPreferences, isAvailable = { AppSecurity.helloAvailable })
     appLock.onStart()
     val windowStore = WindowStateStore(graph.preferenceStore)
-    // Each screen's work area: its bounds without the taskbar, so a default-sized window never hides under it
-    val screens = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { device ->
-        val config = device.defaultConfiguration
-        val insets = Toolkit.getDefaultToolkit().getScreenInsets(config)
-        config.bounds.run {
-            Rectangle(
-                x + insets.left,
-                y + insets.top,
-                width - insets.left - insets.right,
-                height - insets.top - insets.bottom,
-            )
-        }
-    }
+    val screens = screenWorkAreas()
     val initial = placeOnScreens(windowStore.load(), screens)
     // Start with Windows (spec 13 §2): only the packaged exe, written on every start so it follows the exe
     val exe = ProcessHandle.current().info().command().orElse(null)?.let(::Path)
-    if (exe != null && !UpdateInstaller().isDevelopment()) {
+    if (integrateWithWindows && exe != null && !UpdateInstaller().isDevelopment()) {
         graph.trayPreferences.startWithWindows.changes()
             .onEach { Autostart.apply(it, exe) }
             .launchIn(CoroutineScope(SupervisorJob() + Dispatchers.IO))
@@ -218,13 +212,19 @@ fun main(args: Array<String>) {
     val startHidden = Autostart.TRAY_ARG in args
 
     application {
+        val initialFloatingPosition = WindowPosition(initial.x.dp, initial.y.dp)
+        val initialFloatingSize = DpSize(initial.width.dp, initial.height.dp)
+        // Always start Floating so Windows' AWT peer doesn't get stuck with Frame.state == MAXIMIZED_BOTH
+        // while the native HWND is un-zoomed; if initial.maximized, we maximize once the frame is shown below.
         val windowState = rememberWindowState(
-            placement = if (initial.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+            placement = WindowPlacement.Floating,
             isMinimized = startHidden && !graph.trayPreferences.traySupported,
-            position = WindowPosition(initial.x.dp, initial.y.dp),
-            size = DpSize(initial.width.dp, initial.height.dp),
+            position = initialFloatingPosition,
+            size = initialFloatingSize,
         )
-        val windowControls = remember { WindowControls(windowState) }
+        val windowControls = remember {
+            WindowControls(windowState, initialFloatingPosition, initialFloatingSize)
+        }
         val exitScope = rememberCoroutineScope()
         // The scroll keys' animations run here (spec 7 §3 C)
         val scrollScope = rememberCoroutineScope()
@@ -267,6 +267,7 @@ fun main(args: Array<String>) {
                         // Once, even if the close button is clicked again while the exit work runs (at most 2 s)
                         CloseAction.Exit -> exit()
                         CloseAction.Hide -> {
+                            windowStore.save(windowControls.toSaved())
                             windowVisible = false
                             if (!trayPreferences.hintShown.get()) {
                                 trayPreferences.hintShown.set(true)
@@ -292,8 +293,37 @@ fun main(args: Array<String>) {
                     !appLock.locked.value && handleShortcut(event, beforeFocusedComponent = false, scrollScope)
                 },
             ) {
-                window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT)
+                LaunchedEffect(Unit) {
+                    window.minimumSize = minimumWindowSize(screens)
+                }
                 windowControls.window = window
+                // Transition Floating -> Maximized strictly after the native HWND is shown (windowOpened),
+                // because Compose runs initial LaunchedEffects before AWT calls setVisible(true).
+                if (initial.maximized) {
+                    DisposableEffect(window) {
+                        var applied = false
+                        val listener = object : WindowAdapter() {
+                            override fun windowOpened(e: WindowEvent) {
+                                if (applied) return
+                                applied = true
+                                SwingUtilities.invokeLater {
+                                    windowState.placement = WindowPlacement.Maximized
+                                    window.extendedState = window.extendedState or Frame.MAXIMIZED_BOTH
+                                }
+                            }
+                        }
+                        if (window.isVisible) {
+                            applied = true
+                            SwingUtilities.invokeLater {
+                                windowState.placement = WindowPlacement.Maximized
+                                window.extendedState = window.extendedState or Frame.MAXIMIZED_BOTH
+                            }
+                        } else {
+                            window.addWindowListener(listener)
+                        }
+                        onDispose { window.removeWindowListener(listener) }
+                    }
+                }
                 // Packaging's AOT cache run (spec 10c): the first screen, then the normal exit, at which the JVM writes
                 // down the classes it loaded and how the code ran
                 if ("--aot-train" in args) {
@@ -306,6 +336,10 @@ fun main(args: Array<String>) {
                 AppSecurity.window = window
                 TaskbarProgress(graph, window)
                 // Minimized or in the tray is Android's background, where "lock when idle" counts from
+                LaunchedEffect(Unit) {
+                    snapshotFlow { Triple(windowState.placement, windowState.position, windowState.size) }
+                        .collect { windowControls.rememberFloatingBounds() }
+                }
                 LaunchedEffect(Unit) {
                     snapshotFlow { !windowVisible || windowState.isMinimized }
                         .drop(1)
@@ -401,3 +435,5 @@ private fun WindowControls.toSaved() = SavedWindow(
     height = sizeToSave.height.value.toInt(),
     maximized = placementToSave == WindowPlacement.Maximized,
 )
+
+internal fun windowsIntegrationEnabled(env: Map<String, String>): Boolean = AppDirs.HOME_ENV !in env

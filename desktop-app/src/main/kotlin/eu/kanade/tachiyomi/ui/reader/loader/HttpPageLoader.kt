@@ -46,7 +46,7 @@ internal class HttpPageLoader(
             ?: source.getPageList(chapter.chapter.toSChapter())
         return pages.mapIndexed { index, page ->
             // Don't trust sources and use our own indexing
-            ReaderPage(index, page.url, page.imageUrl).also {
+            ReaderPage(index, page.url, page.imageUrl, page.musicKey).also {
                 // Loading starts below, before ChapterLoader gets to set this, and chapter is a lateinit
                 it.chapter = chapter
             }
@@ -108,7 +108,7 @@ internal class HttpPageLoader(
             appScope.launch(Dispatchers.IO) {
                 try {
                     // Convert to pages without reader information
-                    val pagesToSave = pages.map { Page(it.index, it.url, it.imageUrl) }
+                    val pagesToSave = pages.map { Page(it.index, it.url, it.imageUrl, it.musicKey) }
                     chapterCache.putPageList(chapter.chapter, pagesToSave)
                 } catch (e: Throwable) {
                     if (e is CancellationException) {
@@ -164,16 +164,10 @@ internal class HttpPageLoader(
         val chunks = buildList {
             items.getOrNull(index)?.let(::add)
             items.getOrNull(index - 1)?.let(::add)
-            items.getOrNull(index + 1)?.let(::add)
-            // `items.lastIndex`, not the list being built, whose lastIndex is at most 2 here
-            if (index < items.lastIndex - 1) {
-                items.subList(index + 2, items.size).let(::addAll)
-            }
-            if (index > 1) {
-                items.subList(0, index - 1).reversed().let(::addAll)
+            for (next in index + 1..minOf(window.last, items.lastIndex)) {
+                add(items[next])
             }
         }
-            .filter { it.index in window }
             .rollingChunked(chunkStartSize, chunkEndSize)
             .also(onNewChunks)
 

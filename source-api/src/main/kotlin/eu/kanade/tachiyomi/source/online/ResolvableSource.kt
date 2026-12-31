@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.source.model.SManga
  *
  * @since extensions-lib 1.5
  */
+@Deprecated("Use eu.kanade.tachiyomi.source.ResolvableSource instead")
 interface ResolvableSource : Source {
 
     /**
@@ -36,6 +37,7 @@ interface ResolvableSource : Source {
     suspend fun getChapter(uri: String): SChapter?
 }
 
+@Deprecated("Use eu.kanade.tachiyomi.source.ResolvableSource.Resource instead")
 sealed interface UriType {
     data object Manga : UriType
     data object Chapter : UriType

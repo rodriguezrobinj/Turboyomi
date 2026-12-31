@@ -12,17 +12,29 @@ import androidx.compose.ui.window.WindowState
 import java.awt.Frame
 
 /** The whole app's fullscreen (F11, the rail's button and the reader's). */
-class WindowControls(private val state: WindowState) {
+class WindowControls(
+    private val state: WindowState,
+    initialFloatingPosition: WindowPosition = state.position,
+    initialFloatingSize: DpSize = state.size,
+) {
     /** The app's window, once it shows; without one (tests) fullscreen is only this flag. */
     var window: Frame? = null
 
     private var saved: BorderlessFullscreen.Saved? = null
     private var placementBefore = state.placement
-    private var positionBefore = state.position
-    private var sizeBefore = state.size
+    private var lastFloatingPosition = initialFloatingPosition
+    private var lastFloatingSize = initialFloatingSize
 
     var isFullscreen: Boolean by mutableStateOf(false)
         private set
+
+    /** Tracks the last non-maximized, non-fullscreen bounds so un-maximizing restores a sensible floating window. */
+    fun rememberFloatingBounds() {
+        if (!isFullscreen && state.placement == WindowPlacement.Floating) {
+            lastFloatingPosition = state.position
+            lastFloatingSize = state.size
+        }
+    }
 
     fun toggleFullscreen() {
         if (isFullscreen) {
@@ -30,8 +42,7 @@ class WindowControls(private val state: WindowState) {
             saved = null
         } else {
             placementBefore = state.placement
-            positionBefore = state.position
-            sizeBefore = state.size
+            rememberFloatingBounds()
             saved = window?.let(BorderlessFullscreen::enter)
         }
         isFullscreen = !isFullscreen
@@ -41,12 +52,20 @@ class WindowControls(private val state: WindowState) {
     val placementToSave: WindowPlacement
         get() = if (isFullscreen) placementBefore else state.placement
 
-    /** Likewise the window's position and size: in fullscreen they're the screen's. */
+    /** Always the floating bounds, never fullscreen or Windows' (-8, -8) maximized frame overhang. */
     val positionToSave: WindowPosition
-        get() = if (isFullscreen) positionBefore else state.position
+        get() = if (placementToSave == WindowPlacement.Floating && !isFullscreen) {
+            state.position
+        } else {
+            lastFloatingPosition
+        }
 
     val sizeToSave: DpSize
-        get() = if (isFullscreen) sizeBefore else state.size
+        get() = if (placementToSave == WindowPlacement.Floating && !isFullscreen) {
+            state.size
+        } else {
+            lastFloatingSize
+        }
 }
 
 /** Null outside a window (previews and tests that don't need fullscreen). */

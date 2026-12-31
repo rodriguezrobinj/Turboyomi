@@ -24,6 +24,13 @@ class DecodedPageCache(
     private val dropped = HashMap<PageKey, DecodedPage>()
     private val shown = HashMap<PageKey, Int>()
     private var closed = false
+    private var focus: PageKey? = null
+
+    val retainedBytes: Long
+        @Synchronized get() = pages.values.sumOf { it.bytes }
+
+    val pendingReleaseBytes: Long
+        @Synchronized get() = dropped.values.sumOf { it.bytes }
 
     val size: Int
         @Synchronized get() = pages.size
@@ -43,7 +50,11 @@ class DecodedPageCache(
             return it
         }
         pages[key] = page
-        if (closed) drop(key)
+        if (closed) {
+            drop(key)
+        } else {
+            focus?.let { trim(it) }
+        }
         return page
     }
 
@@ -51,6 +62,7 @@ class DecodedPageCache(
     @Synchronized
     fun show(key: PageKey) {
         shown.merge(key, 1, Int::plus)
+        focus?.let { trim(it) }
     }
 
     @Synchronized
@@ -67,13 +79,21 @@ class DecodedPageCache(
     /** Drops every page outside the window around [current] of [chapterId], then the farthest while over budget. */
     @Synchronized
     fun retainAround(chapterId: Long, current: Int) {
+        val center = PageKey(chapterId, current)
+        focus = center
         val window = (current - behind)..(current + ahead)
         pages.keys.filter { it.chapterId != chapterId || it.index !in window }.forEach(::drop)
-        var total = 0L
-        pages.keys.sortedBy { abs(it.index - current) }.forEach { key ->
-            total += pages.getValue(key).bytes
-            if (total > maxBytes && key.index != current) drop(key)
-        }
+        trim(center)
+    }
+
+    private fun trim(center: PageKey) {
+        var available = maxBytes - (pages[center]?.bytes ?: 0L)
+        pages.keys.filterNot { it == center }
+            .sortedBy { if (it.chapterId == center.chapterId) abs(it.index - center.index) else Int.MAX_VALUE }
+            .forEach { key ->
+                val bytes = pages.getValue(key).bytes
+                if (bytes > available) drop(key) else available -= bytes
+            }
     }
 
     /** The reader is done with it: closes what isn't on screen, and the rest as it's hidden. */

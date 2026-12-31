@@ -3,9 +3,16 @@ package mihon.desktop.app.track
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import io.kotest.matchers.shouldBe
+import mihon.desktop.app.windowsIntegrationEnabled
 import org.junit.jupiter.api.Test
 
 class ProtocolRegistrarTest {
+    @Test
+    fun `isolated runs skip both protocol registration and Windows startup changes`() {
+        windowsIntegrationEnabled(mapOf("TURBOYOMI_HOME" to "test")) shouldBe false
+        windowsIntegrationEnabled(emptyMap()) shouldBe true
+    }
+
     @Test
     fun `the command quotes paths with spaces and accents and passes the url as %1`() {
         ProtocolRegistrar.command("C:\\Users\\José Pérez\\Turboyomi\\Turboyomi.exe", emptyList()) shouldBe

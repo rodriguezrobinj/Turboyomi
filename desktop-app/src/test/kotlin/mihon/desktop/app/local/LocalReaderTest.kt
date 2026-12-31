@@ -28,7 +28,7 @@ class LocalReaderTest {
         build(dir)
         val manga = graph.networkToLocalManga(Manga.create().copy(url = name, title = name, source = LocalSource.ID))
         val update = graph.localSource.getMangaUpdate(manga.toSManga(), emptyList(), false, true)
-        graph.syncChaptersWithSource.await(update.chapters, manga, graph.localSource)
+        graph.syncChaptersWithSource.await(update.chapters(), manga, graph.localSource)
         return manga to graph.getChaptersByMangaId.await(manga.id).sortedBy { it.sourceOrder }.reversed()
     }
 
