@@ -21,16 +21,18 @@ private fun Array<String>.option(name: String): String? = indexOf(name).takeIf {
 fun main(args: Array<String>) {
     val repo = args.option("--repo") ?: run {
         System.err.println(
-            "Usage: --repo <index url> [--limit 100] [--threshold 0.8] [--out compat-report.md] [--packages file] [--cef dir]",
+            "Usage: --repo <index url> [--limit 100] [--threshold 0.8] [--out compat-report.md] " +
+                "[--packages file] [--baseline report] [--cef dir]",
         )
         exitProcess(2)
     }
     val limit = args.option("--limit")?.toInt() ?: 100
     val threshold = args.option("--threshold")?.toDouble() ?: 0.8
     val out = Path(args.option("--out") ?: "compat-report.md")
-    val packages = (args.option("--packages") ?: "compat-harness/extensions.txt").let(::Path)
-        .takeIf { it.exists() }
-        ?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() && !it.startsWith("#") }
+    val baseline = args.option("--baseline")?.let { readBaseline(Path(it).readLines()) }.orEmpty()
+    val packages = baseline.keys.toList().takeIf { it.isNotEmpty() }
+        ?: Path(args.option("--packages") ?: "extensions.txt").takeIf { it.exists() }
+            ?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() && !it.startsWith("#") }
 
     val home = createTempDirectory("compat-harness")
     val graph = Platform.start(AppDirs(home.resolve("data"), home.resolve("local")))
@@ -49,6 +51,10 @@ fun main(args: Array<String>) {
     val report = runBlocking {
         manager.addStore(repo).getOrThrow()
         val targets = selectPackages(manager.available(), packages, limit)
+        val selected = targets.mapTo(mutableSetOf()) { it.pkgName }
+        val unavailable = packages.orEmpty().distinct().take(limit).filterNot { it in selected }.map {
+            ExtensionResult(it, Outcome.UNAVAILABLE, "Not in the repository")
+        }
         Report(
             targets.map { available ->
                 val installed = runCatching { manager.install(available) }.getOrElse {
@@ -70,6 +76,9 @@ fun main(args: Array<String>) {
                         ?: Outcome.LOAD_FAILED
                     return@map ExtensionResult(available.pkgName, outcome, reason.toString())
                 }
+                if (installed.sources.isEmpty()) {
+                    return@map ExtensionResult(available.pkgName, Outcome.LOAD_FAILED, "No sources")
+                }
                 val errors = installed.sources.map { probe(it, 30.seconds) }
                 if (errors.any { it == null }) {
                     ExtensionResult(available.pkgName, Outcome.PASS, "")
@@ -78,7 +87,8 @@ fun main(args: Array<String>) {
                     System.err.println("${available.pkgName} probe failed: ${first.stackTraceToString()}")
                     ExtensionResult(available.pkgName, OutcomeClassifier.classify(first), first.toString())
                 }
-            },
+            } + unavailable,
+            baseline.filterKeys { it in packages.orEmpty().take(limit) },
         )
     }
 

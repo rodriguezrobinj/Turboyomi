@@ -26,6 +26,16 @@ class ReportTest {
     }
 
     @Test
+    fun `the same baseline lists missing and newly failing packages`() {
+        val before = Report(listOf(ExtensionResult("a", Outcome.PASS, ""), ExtensionResult("b", Outcome.PASS, "")))
+        val baseline = readBaseline(before.toMarkdown().lines())
+        val now = Report(listOf(ExtensionResult("a", Outcome.TIMEOUT, "")), baseline)
+        now.toMarkdown() shouldContain "a: TIMEOUT"
+        now.toMarkdown() shouldContain "b: UNAVAILABLE"
+        OutcomeClassifier.classify(java.net.UnknownHostException()) shouldBe Outcome.NETWORK_ERROR
+    }
+
+    @Test
     fun `empty report fails`() {
         Report(emptyList()).passRate shouldBe 0.0
     }
