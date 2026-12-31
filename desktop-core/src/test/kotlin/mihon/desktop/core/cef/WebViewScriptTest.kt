@@ -24,6 +24,7 @@ class WebViewScriptTest {
     private val server = MockWebServer()
     private lateinit var graph: DesktopGraph
     private lateinit var webView: WebView
+    private val started = CompletableDeferred<String>()
 
     @BeforeAll
     fun start() {
@@ -35,6 +36,10 @@ class WebViewScriptTest {
             webView = WebView(graph.context).apply {
                 settings.javaScriptEnabled = true
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                        if (url.startsWith("http")) started.complete(url)
+                    }
+
                     override fun onPageFinished(view: WebView, url: String) {
                         loaded.complete(Unit)
                     }
@@ -56,6 +61,11 @@ class WebViewScriptTest {
         val result = CompletableDeferred<String?>()
         Handler(Looper.getMainLooper()).post { webView.evaluateJavascript(script) { result.complete(it) } }
         return runBlocking { withTimeout(10.seconds) { result.await() } }
+    }
+
+    @Test
+    fun `the looper receives the URL captured at the start of navigation`(): Unit = runBlocking {
+        withTimeout(10.seconds) { started.await() } shouldBe server.url("/").toString()
     }
 
     @Test

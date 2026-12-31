@@ -340,7 +340,9 @@ class KcefWebViewProvider(
                 browser.executeJavaScript(js, "SUWAYOMI ${it.toNice()}", 0)
             }
 
-            handler.post { viewClient.onPageStarted(view, frame.url, null) }
+            // The native frame can be gone by the time Android's looper delivers the callback.
+            val url = frame.url ?: return
+            handler.post { viewClient.onPageStarted(view, url, null) }
         }
     }
 
