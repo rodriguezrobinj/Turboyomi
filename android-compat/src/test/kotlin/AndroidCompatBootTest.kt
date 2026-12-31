@@ -16,11 +16,13 @@ import xyz.nulldev.ts.config.ApplicationRootDir
 import xyz.nulldev.ts.config.configManagerModule
 import java.util.Properties
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.io.path.Path
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
 import kotlin.io.path.outputStream
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -47,6 +49,26 @@ class AndroidCompatBootTest {
 
         context.getSharedPreferences("source_123", Context.MODE_PRIVATE)
             .getString("quality", null) shouldBe "high"
+    }
+
+    @Test
+    fun `the settings file is there at every moment of a save`() {
+        val file = Path(ApplicationRootDir, "settings", "atomic_save.xml")
+        val prefs = JavaSharedPreferences("atomic_save")
+        prefs.edit().putInt("n", 0).commit()
+        val saving = AtomicBoolean(true)
+        val missing = AtomicInteger()
+        val watcher = thread {
+            while (saving.get()) if (!file.exists()) missing.incrementAndGet()
+        }
+
+        val saved = (1..300).count { prefs.edit().putInt("n", it).commit() }
+        saving.set(false)
+        watcher.join()
+
+        saved shouldBe 300
+        missing.get() shouldBe 0
+        JavaSharedPreferences("atomic_save").getInt("n", 0) shouldBe 300
     }
 
     @Test

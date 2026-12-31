@@ -23,6 +23,8 @@ public class ShadowPausedMessageQueue {
   private static NativeObjRegistry<ShadowPausedMessageQueue> nativeQueueRegistry =
       new NativeObjRegistry<ShadowPausedMessageQueue>(ShadowPausedMessageQueue.class);
   private boolean isPolling = false;
+  // desktop: Android's wake is kept until the next poll; a bare notify is lost if the looper isn't waiting yet
+  private boolean woken = false;
   private Exception uncaughtException = null;
 
   // shadow constructor instead of nativeInit because nativeInit signature has changed across SDK
@@ -47,7 +49,9 @@ public class ShadowPausedMessageQueue {
     synchronized (this) {
       isPolling = true;
       try {
-        if (timeoutMillis < 0) {
+        if (woken) {
+          // a message came since the queue was last read
+        } else if (timeoutMillis < 0) {
           this.wait();
         } else {
           this.wait(timeoutMillis);
@@ -55,6 +59,7 @@ public class ShadowPausedMessageQueue {
       } catch (InterruptedException e) {
         // ignore
       }
+      woken = false;
       isPolling = false;
     }
   }
@@ -62,6 +67,7 @@ public class ShadowPausedMessageQueue {
   public static void nativeWake(long ptr) {
     ShadowPausedMessageQueue obj = nativeQueueRegistry.getNativeObject(ptr);
     synchronized (obj) {
+      obj.woken = true;
       obj.notifyAll();
     }
   }

@@ -24,19 +24,21 @@ import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import xyz.nulldev.androidcompat.util.SafePath
 import xyz.nulldev.ts.config.ApplicationRootDir
+import java.io.FileOutputStream
+import java.nio.file.AccessDeniedException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.io.path.Path
-import kotlin.io.path.copyTo
 import kotlin.io.path.createParentDirectories
-import kotlin.io.path.deleteExisting
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.inputStream
+import kotlin.io.path.moveTo
 import kotlin.io.path.name
-import kotlin.io.path.outputStream
 
 @OptIn(ExperimentalSerializationApi::class, ExperimentalSettingsApi::class)
 class JavaSharedPreferences(
@@ -44,6 +46,9 @@ class JavaSharedPreferences(
 ) : SharedPreferences {
     companion object {
         private val logger = KotlinLogging.logger {}
+
+        private const val REPLACE_RETRIES = 20
+        private const val REPLACE_RETRY_MS = 10L
 
         // desktop: where getAll() finds each key's type (spec 5a §3 D)
         private const val TYPE_PREFIX = "__type."
@@ -274,6 +279,19 @@ class JavaSharedPreferences(
     @OptIn(ExperimentalAtomicApi::class)
     private var pendingAsyncSave = AtomicBoolean(false)
 
+    // desktop: Windows refuses the replacement while another process (antivirus, indexer) has the file open
+    private fun replaceSettings(tempFile: Path) {
+        repeat(REPLACE_RETRIES) {
+            try {
+                tempFile.moveTo(file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                return
+            } catch (_: AccessDeniedException) {
+                Thread.sleep(REPLACE_RETRY_MS)
+            }
+        }
+        tempFile.moveTo(file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
     private fun save(properties: Properties): Boolean =
         synchronized(file) {
             try {
@@ -284,13 +302,13 @@ class JavaSharedPreferences(
 
                     val tempFile = file.resolveSibling("${file.name}.tmp")
 
-                    tempFile.outputStream().use {
+                    FileOutputStream(tempFile.toFile()).use {
                         properties.storeToXML(it, null)
+                        it.fd.sync()
                     }
 
-                    file.deleteIfExists()
-                    tempFile.copyTo(file)
-                    tempFile.deleteExisting()
+                    // desktop: in one step, so a crash leaves the old settings or the new ones, never none
+                    replaceSettings(tempFile)
                 }
 
                 return true
