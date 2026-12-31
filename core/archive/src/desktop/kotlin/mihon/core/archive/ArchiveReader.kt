@@ -19,6 +19,12 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 
 /**
+ * Loads 7-Zip once. Left to load itself, it fails every archive opened by another thread while the first one is still
+ * loading it. A load that throws is tried again with the next archive.
+ */
+private val sevenZip by lazy { SevenZip.initSevenZipFromPlatformJAR() }
+
+/**
  * Desktop copy of Mihon's ArchiveReader: the same API, read with 7-Zip (7-Zip-JBinding) instead of libarchive over
  * mmap. Entry names use '/' whatever the archive stored, as libarchive gives them. A 7-Zip archive isn't thread-safe,
  * so every extraction holds this reader's lock; an entry is extracted to memory only when it's asked for.
@@ -26,6 +32,7 @@ import java.io.RandomAccessFile
 class ArchiveReader(file: File) : Closeable {
     private val input = RandomAccessFile(file, "r")
     private val archive: IInArchive = try {
+        sevenZip
         SevenZip.openInArchive(null, RandomAccessFileInStream(input))
     } catch (e: SevenZipNativeInitializationException) {
         input.close()
