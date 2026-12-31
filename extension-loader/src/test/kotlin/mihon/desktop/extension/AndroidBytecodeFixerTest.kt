@@ -17,6 +17,7 @@ import org.objectweb.asm.Opcodes.ICONST_1
 import org.objectweb.asm.Opcodes.IFEQ
 import org.objectweb.asm.Opcodes.ILOAD
 import org.objectweb.asm.Opcodes.INVOKESPECIAL
+import org.objectweb.asm.Opcodes.INVOKESTATIC
 import org.objectweb.asm.Opcodes.IRETURN
 import org.objectweb.asm.Opcodes.NEW
 import org.objectweb.asm.Opcodes.RETURN
@@ -103,6 +104,24 @@ class AndroidBytecodeFixerTest {
         } catch (e: InvocationTargetException) {
             throw e.cause!!
         }
+    }
+
+    @Test
+    fun `a static method on an interface uses an interface reference`() {
+        val jar = jarOf(
+            cls("iface/Caller") {
+                visitMethod(ACC_PUBLIC or ACC_STATIC, "make", "()Ljava/lang/Object;", null, null).apply {
+                    visitCode()
+                    visitMethodInsn(INVOKESTATIC, "java/util/List", "of", "()Ljava/util/List;", false)
+                    visitInsn(ARETURN)
+                    visitMaxs(0, 0)
+                    visitEnd()
+                }
+            },
+        )
+        shouldThrow<IncompatibleClassChangeError> { callMake(jar, "iface.Caller") }
+        AndroidBytecodeFixer.fix(jar)
+        callMake(jar, "iface.Caller") shouldBe emptyList<Any>()
     }
 
     @Test
