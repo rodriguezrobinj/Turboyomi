@@ -12,8 +12,10 @@ import org.objectweb.asm.Opcodes.ASTORE
 import org.objectweb.asm.Opcodes.DUP
 import org.objectweb.asm.Opcodes.ILOAD
 import org.objectweb.asm.Opcodes.INVOKESPECIAL
+import org.objectweb.asm.Opcodes.INVOKESTATIC
 import org.objectweb.asm.Opcodes.NEW
 import org.objectweb.asm.Opcodes.RETURN
+import org.objectweb.asm.Opcodes.V1_8
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.ClassNode
@@ -56,7 +58,21 @@ object AndroidBytecodeFixer {
             val classes = nodes.values.associateBy { it.name }
             val hierarchy = Hierarchy(classes, appLoader)
 
-            classes.values.forEach { redirectConstructorCalls(it, classes, hierarchy) }
+            classes.values.forEach { node ->
+                redirectConstructorCalls(node, classes, hierarchy)
+                // DEX has no separate constant for static interface methods. The JVM requires one,
+                // including for Kotlin default-argument helpers such as Job.cancel$default.
+                for (method in node.methods) {
+                    for (call in method.instructions) {
+                        if (call is MethodInsnNode && call.opcode == INVOKESTATIC &&
+                            !call.itf && hierarchy.isInterface(call.owner)
+                        ) {
+                            call.itf = true
+                            if ((node.version and 0xffff) < V1_8) node.version = V1_8
+                        }
+                    }
+                }
+            }
 
             nodes.forEach { (path, node) ->
                 runCatching {
@@ -179,7 +195,7 @@ object AndroidBytecodeFixer {
 
         fun ancestors(name: String): List<String> = generateSequence(superOf(name), ::superOf).toList()
 
-        private fun isInterface(name: String): Boolean =
+        fun isInterface(name: String): Boolean =
             classes[name]?.let { it.access and ACC_INTERFACE != 0 } ?: (appClass(name)?.isInterface == true)
 
         fun commonSuperClass(a: String, b: String): String {
